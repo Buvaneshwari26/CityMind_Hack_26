@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CityMind – Real‑Time Urban Intelligence</title>
+  <meta name="description" content="Live weather, air‑quality and cascade risk scores for any city. No demo mode – all data from free public APIs.">
+  <!-- Google Fonts -->
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@600;700;800&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet" />
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-sA+4qqsJyZjVYV7qMwBkQtEJyY1F7QcxLQirFh4gU98=" crossorigin="" />
+  <style>
+    :root {
+      --color-primary-text: #08111F;
+      --color-secondary-text: #3D4F6B;
+      --color-brand: #1A5CFF;
+      --color-safe: #10B981;
+      --color-moderate: #F59E0B;
+      --color-high: #EF4444;
+      --color-bg: #F5F7FF;
+      --color-card: #FFFFFF;
+      --border-color: rgba(26,92,255,0.1);
+      --font-heading: 'Syne', sans-serif;
+      --font-body: 'DM Sans', sans-serif;
+    }
+    * { box-sizing: border-box; margin:0; padding:0; }
+    body {
+      font-family: var(--font-body);
+      background: var(--color-bg);
+      color: var(--color-primary-text);
+      line-height:1.5;
+      overflow-x:hidden;
+    }
+    a { color: var(--color-brand); text-decoration:none; }
+    .flex { display:flex; }
+    .grid { display:grid; }
+    .sr-only { position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0; }
+    /* ==== Global Layout ==== */
+    .page { display:none; min-height:100vh; }
+    .page.active { display:block; }
+    /* ==== Navbar ==== */
+    .navbar {
+      position:fixed; top:0; left:0; width:100%; padding:1rem 2rem; z-index:1000; display:flex; justify-content:space-between; align-items:center;
+      transition:background 0.3s ease, backdrop-filter 0.3s ease;
+    }
+    .navbar.scrolled { background:rgba(255,255,255,0.8); backdrop-filter:blur(8px); box-shadow:0 2px 8px rgba(0,0,0,0.1); }
+    .navbar .logo { font-family:var(--font-heading); font-weight:800; font-size:1.5rem; color:var(--color-primary-text); }
+    .navbar .actions a { margin-left:1rem; font-weight:500; }
+    .btn { cursor:pointer; border:none; padding:0.6rem 1.2rem; border-radius:0.4rem; font-weight:600; transition:background 0.2s ease; }
+    .btn-primary { background:var(--color-brand); color:#fff; }
+    .btn-primary:hover { background:#1653d6; }
+    .btn-ghost { background:transparent; color:var(--color-brand); border:1px solid var(--color-brand); }
+    .btn-ghost:hover { background:rgba(26,92,255,0.1); }
+    /* ==== Hero ==== */
+    .hero { padding-top:4rem; display:grid; grid-template-columns:1fr 1fr; gap:2rem; align-items:center; min-height:80vh; }
+    .hero h1 { font-family:var(--font-heading); font-weight:800; font-size:3rem; color:var(--color-primary-text); margin-bottom:0.5rem; }
+    .hero p { font-size:1.1rem; margin-bottom:1rem; color:var(--color-secondary-text); }
+    .hero .actions { margin-top:1.5rem; }
+    .card { background:var(--color-card); border-radius:16px; box-shadow:0 4px 12px rgba(0,0,0,0.05); padding:1.5rem; position:relative; }
+    .card.glass { background:rgba(255,255,255,0.8); backdrop-filter:blur(8px); border:1px solid var(--border-color); }
+    .live-badge { position:absolute; top:0.8rem; right:0.8rem; background:var(--color-safe); color:#fff; padding:0.2rem 0.5rem; border-radius:999px; font-size:0.75rem; animation: pulse 2s infinite; }
+    @keyframes pulse { 0%{opacity:1;} 50%{opacity:0.5;} 100%{opacity:1;} }
+    /* ==== Loading Skeleton ==== */
+    .skeleton { background:linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 37%, #f0f0f0 63%); background-size:400% 100%; animation:skeleton 1.4s ease infinite; border-radius:4px; }
+    @keyframes skeleton { to{background-position:200% 0;} }
+    /* ==== Toasts ==== */
+    .toast-container { position:fixed; bottom:1rem; right:1rem; display:flex; flex-direction:column; gap:0.5rem; z-index:2000; }
+    .toast { min-width:250px; padding:0.8rem 1rem; border-radius:0.4rem; color:#fff; display:flex; justify-content:space-between; align-items:center; animation:fadeIn 0.3s ease; }
+    .toast.success { background:#10B981; }
+    .toast.error { background:#EF4444; }
+    .toast.info { background:var(--color-brand); }
+    .toast.warning { background:#F59E0B; }
+    @keyframes fadeIn { from{opacity:0; transform:translateY(10px);} to{opacity:1; transform:translateY(0);} }
+    /* ==== Map ==== */
+    #map { width:100%; height:100%; border-radius:12px; }
+    /* ==== Responsive ==== */
+    @media(max-width:768px) {
+      .hero { grid-template-columns:1fr; text-align:center; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Navbar -->
+  <nav class="navbar" id="navbar">
+    <div class="logo">CityMind 🌆</div>
+    <div class="actions">
+      <a href="#" id="nav-features">Features</a>
+      <a href="#" id="nav-login" class="btn btn-ghost">Login</a>
+      <a href="#" id="nav-getstarted" class="btn btn-primary">Get Started</a>
+    </div>
+  </nav>
+
+  <!-- Pages -->
+  <div id="landing" class="page active">
+    <section class="hero">
+      <div>
+        <h1>CityMind</h1>
+        <p>Your city's early warning system – powered by real‑time weather and air‑quality data.</p>
+        <div class="actions">
+          <button class="btn btn-primary" id="open-dashboard">Open Dashboard</button>
+          <button class="btn btn-ghost" id="how-it-works">How it works</button>
+        </div>
+        <div class="stats" style="margin-top:2rem; display:flex; gap:1.5rem;">
+          <div class="skeleton" style="width:80px;height:30px;"></div>
+          <div class="skeleton" style="width:120px;height:30px;"></div>
+          <div class="skeleton" style="width:140px;height:30px;"></div>
+        </div>
+      </div>
+      <div class="card glass" id="hero-live-card">
+        <div class="skeleton" style="width:100%;height:200px;"></div>
+      </div>
+    </section>
+    <section style="padding:2rem; background:#fff;">
+      <marquee behavior="scroll" direction="left" style="color:var(--color-secondary-text); font-size:0.9rem;">
+        Cities react after floods hit · Traffic responds after jams form · Alerts arrive after damage begins · CityMind predicts before it happens
+      </marquee>
+    </section>
+  </div>
+
+  <!-- Dashboard page -->
+  <div id="dashboard" class="page" style="display:none;">
+    <div class="grid" style="grid-template-columns:280px 1fr 300px; height:100vh;">
+      <!-- Left Panel -->
+      <aside style="overflow-y:auto; padding:1rem;">
+        <div class="card" style="margin-bottom:1rem;">
+          <h2 id="city-name" style="font-family:var(--font-heading); font-weight:800; font-size:1.5rem;"></h2>
+          <p id="city-time" style="color:var(--color-secondary-text);"></p>
+        </div>
+        <div class="card" style="margin-bottom:1rem;">
+          <h3 style="font-weight:600;">Weather</h3>
+          <div id="weather-content">
+            <div class="skeleton" style="width:100%;height:150px;"></div>
+          </div>
+        </div>
+        <div class="card" style="margin-bottom:1rem;">
+          <h3 style="font-weight:600;">Air Quality</h3>
+          <div id="aq-content">
+            <div class="skeleton" style="width:100%;height:150px;"></div>
+          </div>
+        </div>
+        <div class="card" style="margin-bottom:1rem;">
+          <h3 style="font-weight:600;">Next 6‑Hour Forecast</h3>
+          <canvas id="precip-chart" height="150"></canvas>
+        </div>
+        <div class="card" id="favorites-card" style="margin-bottom:1rem; display:none;">
+          <h3 style="font-weight:600;">Favorite Cities</h3>
+          <div id="favorites-list"></div>
+        </div>
+      </aside>
+      <!-- Center Map -->
+      <main style="position:relative;">
+        <div id="map"></div>
+        <div id="map-overlay-topright" style="position:absolute; top:1rem; right:1rem; background:rgba(255,255,255,0.85); padding:0.5rem 1rem; border-radius:8px; font-weight:600;">
+          Urban Risk: <span id="overall-score" style="color:var(--color-high);">--</span>
+        </div>
+        <div id="cascade-overlay-bottomleft" style="position:absolute; bottom:1rem; left:1rem; background:rgba(255,255,255,0.85); padding:0.5rem 1rem; border-radius:8px; font-weight:600;">
+          <span id="cascade-chain">Loading…</span>
+        </div>
+      </main>
+      <!-- Right Panel -->
+      <aside style="overflow-y:auto; padding:1rem;">
+        <div class="card" style="margin-bottom:1rem; text-align:center;">
+          <h3 style="font-weight:600;">Overall Safety Score</h3>
+          <svg viewBox="0 0 200 100" id="gauge-svg" width="100%" height="150"></svg>
+          <p id="recommendation" style="margin-top:0.5rem; font-weight:500;"></p>
+        </div>
+        <div class="card" style="margin-bottom:1rem;">
+          <h3 style="font-weight:600;">Risk Breakdown</h3>
+          <div id="risk-breakdown"></div>
+        </div>
+        <div class="card" style="margin-bottom:1rem;">
+          <h3 style="font-weight:600;">AI Insights</h3>
+          <ul id="ai-insights" style="list-style:none; padding-left:0;"></ul>
+        </div>
+        <div class="card" style="margin-bottom:1rem; text-align:center;">
+          <button class="btn btn-primary" id="voice-briefing">Listen to City Briefing</button>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Toast container -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <!-- CDN Scripts -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-oA4PtJcXDAHCqGh5XKFWuV2rF9Zs9sGxtGon5cJcM4Q=" crossorigin=""></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+  <script>
+    /* ================= Global State ================= */
+    const AppState = {
+      user: null,
+      city: { name: null, country: null, lat: null, lon: null },
+      weather: null,
+      airQuality: null,
+      risks: { flood: 0, traffic: 0, emergency: 0, hospital: 0, overall: 0, label: null },
+      lastFetch: null,
+      autoRefreshId: null,
+      favorites: [],
+      history: []
+    };
+
+    /* ================= Utility Functions ================= */
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      toast.className = `toast ${type}`;
+      toast.innerHTML = `<span>${message}</span><button style="background:none;border:none;color:#fff;cursor:pointer;" aria-label="Close">✕</button>`;
+      container.appendChild(toast);
+      setTimeout(() => { toast.remove(); }, 4000);
+      toast.querySelector('button').onclick = () => toast.remove();
+    }
+
+    function formatTime(date) {
+      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function fetchJSON(url, options = {}) {
+      return fetch(url, options).then(r => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      });
+    }
+
+    /* ================= API Calls ================= */
+    async function geocodeCity(name) {
+      const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(name)}&limit=5`;
+      const data = await fetchJSON(url, { headers: { 'User-Agent': 'CityMind/1.0' } });
+      return data.map(p => ({display_name: p.display_name, lat: parseFloat(p.lat), lon: parseFloat(p.lon)});
+    }
+
+    async function reverseGeocode(lat, lon) {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`;
+      const data = await fetchJSON(url, { headers: { 'User-Agent': 'CityMind/1.0' } });
+      return { name: data.address.city || data.address.town || data.address.village || data.display_name, country: data.address.country };
+    }
+
+    async function getWeather(lat, lon) {
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=temperature_2m,relativehumidity_2m,precipitation,weathercode,windspeed_10m,winddirection_10m,cloudcover,pressure_msl,apparent_temperature&current_weather=true&timezone=auto`;
+      const data = await fetchJSON(url);
+      return data;
+    }
+
+    async function getAirQuality(lat, lon) {
+      const url = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&hourly=pm2_5,pm10,carbon_monoxide,nitrogen_dioxide,ozone,us_aqi,eu_aqi&timezone=auto`;
+      const data = await fetchJSON(url);
+      return data;
+    }
+
+    /* ================= Cascade Risk Engine ================= */
+    function computeRisk(weatherData, aqData) {
+      // Helper functions
+      const precip = weatherData.hourly.precipitation[0]; // mm/hr current hour
+      const humidity = weatherData.hourly.relativehumidity_2m[0];
+      const weatherCode = weatherData.current_weather.weathercode;
+
+      // Flood risk
+      let flood = 0;
+      if (precip >= 15) flood = 100;
+      else if (precip >= 7.5) flood = ((precip - 7.5) / (15 - 7.5)) * 50 + 50; // 50-100
+      else if (precip >= 2.5) flood = ((precip - 2.5) / (7.5 - 2.5)) * 40 + 10; // 10-50
+      else flood = 0;
+      // Add humidity influence
+      if (humidity > 60) flood += (humidity - 60) * 0.3; // modest boost
+      // Add weather severity (simple mapping of code)
+      const severeCodes = [3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20];
+      if (severeCodes.includes(weatherCode)) flood *= 1.2;
+      flood = Math.min(100, Math.max(0, flood));
+
+      // Traffic risk – rain intensity + wind
+      let traffic = 0;
+      if (precip >= 5) traffic = ((precip - 5) / (15 - 5)) * 50 + 30; // 30-80
+      else traffic = (precip / 5) * 30; // up to 30
+      const windKmh = weatherData.hourly.windspeed_10m[0] * 3.6; // m/s to km/h
+      if (windKmh > 40) traffic += (windKmh - 40) * 0.5;
+      traffic = Math.min(100, Math.max(0, traffic));
+
+      // Emergency delay – combination of flood & traffic
+      let emergency = (flood * 0.6 + traffic * 0.4);
+
+      // Hospital load – emergency + air quality
+      const usAqi = aqData.hourly.us_aqi[0];
+      let hospital = emergency * 0.7 + (usAqi / 500) * 30; // AQI contributes up to 30
+      hospital = Math.min(100, Math.max(0, hospital));
+
+      // Overall score – weighted composite
+      const overall = flood * 0.35 + traffic * 0.25 + emergency * 0.25 + hospital * 0.15;
+
+      // Label determination
+      let label = 'Safe';
+      if (overall >= 70) label = 'High Risk';
+      else if (overall >= 40) label = 'Moderate';
+
+      return { flood: Math.round(flood), traffic: Math.round(traffic), emergency: Math.round(emergency), hospital: Math.round(hospital), overall: Math.round(overall), label };
+    }
+
+    /* ================= UI Update Functions ================= */
+    function updateHeroCard() {
+      const card = document.getElementById('hero-live-card');
+      if (!AppState.weather) {
+        card.innerHTML = `<div class="skeleton" style="width:100%;height:200px;"></div>`;
+        return;
+      }
+      const cw = AppState.weather.current_weather;
+      const desc = weatherCodeToDesc(cw.weathercode);
+      const icon = weatherCodeToEmoji(cw.weathercode);
+      const city = AppState.city.name || 'Unknown';
+      const timeNow = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+      const riskBadge = `<span class="live-badge" style="background:${riskColor(AppState.risks.overall)};">${AppState.risks.label}</span>`;
+      card.innerHTML = `
+        <div style="display:flex; align-items:center; justify-content:space-between;">
+          <div>
+            <h3 style="margin:0; font-size:1rem;">${city}</h3>
+            <p style="margin:0; font-size:0.85rem; color:var(--color-secondary-text);">${timeNow}</p>
+          </div>
+          ${riskBadge}
+        </div>
+        <div style="margin-top:1rem; text-align:center;">
+          <div style="font-size:3rem;">${icon}</div>
+          <div style="font-size:2rem; font-weight:800;">${Math.round(cw.temperature)}°C</div>
+          <p style="margin:0; color:var(--color-secondary-text);">${desc}</p>
+        </div>
+      `;
+    }
+
+    function updateWeatherCard() {
+      const container = document.getElementById('weather-content');
+      if (!AppState.weather) { container.innerHTML = '<div class="skeleton" style="width:100%;height:150px;"></div>'; return; }
+      const cw = AppState.weather.current_weather;
+      const icon = weatherCodeToEmoji(cw.weathercode);
+      const desc = weatherCodeToDesc(cw.weathercode);
+      const humidity = AppState.weather.hourly.relativehumidity_2m[0];
+      const wind = (AppState.weather.hourly.windspeed_10m[0] * 3.6).toFixed(1);
+      const windDir = degToCompass(AppState.weather.hourly.winddirection_10m[0]);
+      const precip = AppState.weather.hourly.precipitation[0];
+      const pressure = AppState.weather.hourly.pressure_msl[0];
+      const cloud = AppState.weather.hourly.cloudcover[0];
+      container.innerHTML = `
+        <div style="display:flex; align-items:center;">
+          <div style="font-size:3rem;">${icon}</div>
+          <div style="margin-left:1rem;">
+            <div style="font-size:2rem; font-weight:800;">${Math.round(cw.temperature)}°C</div>
+            <p style="margin:0; color:var(--color-secondary-text);">${desc}</p>
+          </div>
+        </div>
+        <div class="grid" style="grid-template-columns:repeat(3,1fr); gap:0.5rem; margin-top:1rem;">
+          <div><strong>Humidity</strong><br>${humidity}%</div>
+          <div><strong>Wind</strong><br>${wind} km/h ${windDir}</div>
+          <div><strong>Precip</strong><br>${precip} mm</div>
+          <div><strong>Pressure</strong><br>${pressure} hPa</div>
+          <div><strong>Clouds</strong><br>${cloud}%</div>
+        </div>
+        <p style="font-size:0.75rem; color:var(--color-secondary-text); margin-top:0.5rem;">Fetched at ${formatTime(new Date(AppState.lastFetch))}</p>
+      `;
+    }
+
+    function updateAQCard() {
+      const container = document.getElementById('aq-content');
+      if (!AppState.airQuality) { container.innerHTML = '<div class="skeleton" style="width:100%;height:150px;"></div>'; return; }
+      const aqi = AppState.airQuality.hourly.us_aqi[0];
+      const label = aqiLabel(aqi);
+      const pm25 = AppState.airQuality.hourly.pm2_5[0];
+      const pm10 = AppState.airQuality.hourly.pm10[0];
+      const no2 = AppState.airQuality.hourly.nitrogen_dioxide[0];
+      const o3 = AppState.airQuality.hourly.ozone[0];
+      container.innerHTML = `
+        <div style="font-size:2rem; font-weight:800; color:${aqiColor(aqi)};">AQI ${aqi}</div>
+        <p style="margin:0; color:var(--color-secondary-text);">${label}</p>
+        <div class="grid" style="grid-template-columns:repeat(2,1fr); gap:0.5rem; margin-top:1rem;">
+          <div><strong>PM2.5</strong><br>${pm25} µg/m³</div>
+          <div><strong>PM10</strong><br>${pm10} µg/m³</div>
+          <div><strong>NO₂</strong><br>${no2} µg/m³</div>
+          <div><strong>O₃</strong><br>${o3} µg/m³</div>
+        </div>
+        <p style="font-size:0.75rem; color:var(--color-secondary-text); margin-top:0.5rem;">Fetched at ${formatTime(new Date(AppState.lastFetch))}</p>
+      `;
+    }
+
+    function weatherCodeToDesc(code) {
+      const map = {
+        0: 'Clear sky',
+        1: 'Mainly clear',
+        2: 'Partly cloudy',
+        3: 'Overcast',
+        45: 'Fog',
+        48: 'Depositing rime fog',
+        51: 'Light drizzle',
+        53: 'Moderate drizzle',
+        55: 'Dense drizzle',
+        56: 'Light freezing drizzle',
+        57: 'Dense freezing drizzle',
+        61: 'Slight rain',
+        63: 'Moderate rain',
+        65: 'Heavy rain',
+        66: 'Light freezing rain',
+        67: 'Heavy freezing rain',
+        71: 'Slight snow fall',
+        73: 'Moderate snow fall',
+        75: 'Heavy snow fall',
+        77: 'Snow grains',
+        80: 'Slight rain showers',
+        81: 'Moderate rain showers',
+        82: 'Violent rain showers',
+        85: 'Slight snow showers',
+        86: 'Heavy snow showers',
+        95: 'Thunderstorm',
+        96: 'Thunderstorm with slight hail',
+        99: 'Thunderstorm with heavy hail'
+      };
+      return map[code] || 'Unknown';
+    }
+    function weatherCodeToEmoji(code) {
+      const map = {
+        0: '☀️', 1: '🌤️', 2: '⛅', 3: '☁️', 45: '🌫️', 48: '🌫️', 51: '🌦️', 53: '🌦️', 55: '🌦️', 56: '🌧️', 57: '🌧️',
+        61: '🌦️', 63: '🌦️', 65: '🌧️', 66: '🌧️', 67: '🌧️', 71: '🌨️', 73: '🌨️', 75: '❄️', 77: '❄️', 80: '🌦️', 81: '🌦️', 82: '🌧️',
+        85: '🌨️', 86: '❄️', 95: '⛈️', 96: '⛈️', 99: '⛈️'
+      };
+      return map[code] || '❓';
+    }
+    function degToCompass(num) {
+      const val = Math.floor((num / 22.5) + 0.5);
+      const arr = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+      return arr[(val % 16)];
+    }
+    function riskColor(score) {
+      if (score >= 70) return 'var(--color-high)';
+      if (score >= 40) return 'var(--color-moderate)';
+      return 'var(--color-safe)';
+    }
+    function aqiLabel(aqi) {
+      if (aqi <= 50) return 'Good';
+      if (aqi <= 100) return 'Moderate';
+      if (aqi <= 150) return 'Unhealthy for Sensitive Groups';
+      if (aqi <= 200) return 'Unhealthy';
+      if (aqi <= 300) return 'Very Unhealthy';
+      return 'Hazardous';
+    }
+    function aqiColor(aqi) {
+      if (aqi <= 50) return 'var(--color-safe)';
+      if (aqi <= 100) return 'var(--color-moderate)';
+      if (aqi <= 150) return '#FFC107';
+      if (aqi <= 200) return '#FF9800';
+      if (aqi <= 300) return '#F44336';
+      return '#B71C1C';
+    }
+
+    function updateOverallScoreUI() {
+      const scoreEl = document.getElementById('overall-score');
+      const gauge = document.getElementById('gauge-svg');
+      const rec = document.getElementById('recommendation');
+      const { overall, label } = AppState.risks;
+      scoreEl.textContent = `${overall}/100`;
+      scoreEl.style.color = riskColor(overall);
+      // Gauge drawing
+      const radius = 80;
+      const circumference = Math.PI * radius;
+      const offset = circumference * (1 - overall / 100);
+      const svg = `
+        <circle cx="100" cy="100" r="${radius}" fill="none" stroke="#e0e0e0" stroke-width="20"/>\n        <circle cx="100" cy="100" r="${radius}" fill="none" stroke="${riskColor(overall)}" stroke-width="20" stroke-dasharray="${circumference}" stroke-dashoffset="${offset}" stroke-linecap="round" transform="rotate(-90 100 100)"/>\n        <text x="100" y="110" text-anchor="middle" font-size="32" font-family="var(--font-heading)" fill="#333">${overall}</text>
+      `;
+      gauge.innerHTML = svg;
+      // Recommendation text
+      let txt = '';
+      if (overall >= 70) txt = 'Avoid non‑essential travel. Stay indoors if possible.';
+      else if (overall >= 40) txt = 'Proceed with caution. Monitor updates closely.';
+      else txt = 'Conditions are safe for normal city activity.';
+      rec.textContent = txt;
+    }
+
+    function updateRiskBreakdown() {
+      const container = document.getElementById('risk-breakdown');
+      const { flood, traffic, emergency, hospital } = AppState.risks;
+      const rows = [
+        {label:'Flood', value:flood},
+        {label:'Traffic', value:traffic},
+        {label:'Emergency', value:emergency},
+        {label:'Hospital', value:hospital}
+      ];
+      container.innerHTML = rows.map(r => `
+        <div style="margin-bottom:0.5rem;">
+          <div style="display:flex; justify-content:space-between; font-weight:600;">
+            <span>${r.label}</span><span>${r.value}%</span>
+          </div>
+          <div style="background:#e0e0e0; height:6px; border-radius:3px; overflow:hidden;">
+            <div style="width:${r.value}%; height:100%; background:${riskColor(r.value)};"></div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function updateAIInsights() {
+      const ul = document.getElementById('ai-insights');
+      const { weather, airQuality, risks } = AppState;
+      if (!weather || !airQuality) { ul.innerHTML = '<li class="skeleton" style="height:1rem; width:80%;"></li>'; return; }
+      const precip = weather.hourly.precipitation[0];
+      const humidity = weather.hourly.relativehumidity_2m[0];
+      const aqi = airQuality.hourly.us_aqi[0];
+      const insights = [];
+      if (precip >= 7.5) insights.push(`Precipitation at ${precip} mm/hr exceeds the drainage threshold – localized flooding likely.`);
+      if (humidity > 80) insights.push(`Humidity at ${humidity}% indicates saturated soil and drains – higher flood risk.`);
+      if (aqi > 150) insights.push(`Air Quality Index ${aqi} is unhealthy – respiratory issues may increase.`);
+      if (insights.length===0) insights.push('Current conditions are within normal ranges. No immediate alerts.');
+      ul.innerHTML = insights.map(txt => `<li style="margin-bottom:0.3rem;">${txt}</li>`).join('');
+    }
+
+    function updatePrecipChart() {
+      const ctx = document.getElementById('precip-chart').getContext('2d');
+      const hourly = AppState.weather.hourly;
+      const nowIdx = hourly.time.findIndex(t => new Date(t) > new Date());
+      const labels = [];
+      const data = [];
+      for (let i=0;i<6;i++) {
+        const idx = nowIdx + i;
+        if (idx >= hourly.time.length) break;
+        const dt = new Date(hourly.time[idx]);
+        labels.push(dt.getHours()+":00");
+        data.push(hourly.precipitation[idx]);
+      }
+      const colors = data.map(v => v<2.5? '#1A5CFF' : v<7.5? '#F59E0B' : '#EF4444');
+      if (window.precipChart) window.precipChart.destroy();
+      window.precipChart = new Chart(ctx, {
+        type: 'bar',
+        data: { labels, datasets: [{ label: 'Precip (mm)', data, backgroundColor: colors, borderColor: '#fff', borderWidth:1 }] },
+        options: { responsive:true, plugins:{ legend:{ display:false } }, scales:{ y:{ beginAtZero:true } } }
+      );
+    }
+
+    function drawMap() {
+      const map = L.map('map').setView([AppState.city.lat, AppState.city.lon], 12);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+      // Center marker with risk label
+      const riskIcon = L.divIcon({ html: `<div style="background:${riskColor(AppState.risks.overall)};color:#fff;padding:4px 8px;border-radius:4px;">${AppState.risks.overall}</div>", className:'' });
+      L.marker([AppState.city.lat, AppState.city.lon], {icon: riskIcon}).addTo(map);
+      // Risk circles
+      const floodCircle = L.circle([AppState.city.lat, AppState.city.lon], { radius:3500, color: '#EF4444', fillOpacity:0.2 }).addTo(map);
+      const trafficCircle = L.circle([AppState.city.lat, AppState.city.lon], { radius:2200, color: '#F59E0B', fillOpacity:0.2 }).addTo(map);
+      const overallCircle = L.circle([AppState.city.lat, AppState.city.lon], { radius:1200, color: '#10B981', fillOpacity:0.2 }).addTo(map);
+      map.on('click', async e => {
+        const { lat, lng } = e.latlng;
+        await setLocationByCoords(lat, lng);
+        await refreshAll();
+      });
+      window.myMap = map;
+    }
+
+    async function setLocationByCoords(lat, lon) {
+      const rev = await reverseGeocode(lat, lon);
+      AppState.city = { name: rev.name, country: rev.country, lat, lon };
+    }
+
+    async function initLocation() {
+      return new Promise(resolve => {
+        if (navigator.geolocation) {
+          navigator.geolocation.getCurrentPosition(async pos => {
+            await setLocationByCoords(pos.coords.latitude, pos.coords.longitude);
+            resolve();
+          }, async err => {
+            // Fallback to Chennai
+            await setLocationByCoords(13.0827, 80.2707);
+            resolve();
+          });
+        } else {
+          await setLocationByCoords(13.0827, 80.2707);
+          resolve();
+        }
+      });
+    }
+
+    async function fetchAllData() {
+      const { lat, lon } = AppState.city;
+      const [weather, aq] = await Promise.all([getWeather(lat, lon), getAirQuality(lat, lon)]).catch(err => {
+        showToast('Failed to fetch data: '+err.message, 'error');
+        return [null,null];
+      });
+      AppState.weather = weather;
+      AppState.airQuality = aq;
+      AppState.lastFetch = Date.now();
+    }
+
+    async function refreshAll() {
+      await fetchAllData();
+      if (!AppState.weather || !AppState.airQuality) return;
+      AppState.risks = computeRisk(AppState.weather, AppState.airQuality);
+      // Update UI
+      updateHeroCard();
+      updateWeatherCard();
+      updateAQCard();
+      updatePrecipChart();
+      updateOverallScoreUI();
+      updateRiskBreakdown();
+      updateAIInsights();
+      document.getElementById('city-name').textContent = AppState.city.name;
+      document.getElementById('city-time').textContent = new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+      // Map
+      if (window.myMap) {
+        window.myMap.setView([AppState.city.lat, AppState.city.lon], 12);
+        window.myMap.eachLayer(l=>{ if(l instanceof L.Marker||l instanceof L.Circle) window.myMap.removeLayer(l); });
+        drawMap();
+      }
+    }
+
+    function startAutoRefresh() {
+      if (AppState.autoRefreshId) clearInterval(AppState.autoRefreshId);
+      AppState.autoRefreshId = setInterval(refreshAll, 10*60*1000);
+    }
+
+    // ==================== Page Routing ====================
+    function showPage(id) {
+      document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+      document.getElementById(id).classList.add('active');
+    }
+
+    // ==================== Event Listeners ====================
+    document.getElementById('open-dashboard').addEventListener('click', async () => {
+      showPage('dashboard');
+      await refreshAll();
+      drawMap();
+      startAutoRefresh();
+    });
+    document.getElementById('nav-login').addEventListener('click', e=>{ e.preventDefault(); showPage('login'); });
+    document.getElementById('nav-getstarted').addEventListener('click', e=>{ e.preventDefault(); showPage('dashboard'); });
+    window.addEventListener('scroll', ()=>{
+      const nav = document.getElementById('navbar');
+      if (window.scrollY > 50) nav.classList.add('scrolled'); else nav.classList.remove('scrolled');
+    });
+
+    document.getElementById('voice-briefing').addEventListener('click', () => {
+      const synth = window.speechSynthesis;
+      if (synth.speaking) { synth.cancel(); return; }
+      const city = AppState.city.name;
+      const { weather, airQuality, risks } = AppState;
+      if (!weather) return;
+      const cw = weather.current_weather;
+      const desc = weatherCodeToDesc(cw.weathercode);
+      const txt = `Current conditions in ${city}: temperature ${Math.round(cw.temperature)} degrees Celsius, ${desc}. Precipitation ${weather.hourly.precipitation[0]} millimetres per hour. Air Quality Index ${airQuality.hourly.us_aqi[0]}. Overall urban safety score is ${risks.overall}, which is ${risks.label.toLowerCase()}.`; 
+      const utter = new SpeechSynthesisUtterance(txt);
+      utter.lang = 'en-IN';
+      utter.voice = speechSynthesis.getVoices().find(v=>v.name.includes('Indian')) || null;
+      synth.speak(utter);
+    });
+
+    // ==================== Init ====================
+    (async()=>{
+      await initLocation();
+      await refreshAll();
+      // Hero live card on landing page (if visible)
+      updateHeroCard();
+    })();
+  </script>
+</body>
+</html>
